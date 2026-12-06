@@ -7,6 +7,7 @@ import numpy as np
 from numpy.typing import NDArray
 import pandas as pd
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
 from src.interfaces import (
     ICarbonHoneycombChannel,
@@ -41,7 +42,6 @@ from .serializers import (
     df_to_records,
     list_to_points,
     name_value_df_to_dict,
-    points_to_atom_records,
     points_to_list,
 )
 from .validation_targets_builder import ValidationTargetsBuilder
@@ -70,16 +70,38 @@ server: MCPServer = MCPServer(
 )
 
 
+# Behaviour hints for MCP clients. They let a client tell safe reads from writes without guessing.
+# All tools work on local files only, hence `openWorldHint=False`.
+
+# Never touches the disk, deterministic for the same input (generators, measurements, validation).
+READ_ONLY: ToolAnnotations = ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
+)
+# Creates new files or folders only; refuses to overwrite an existing one.
+WRITES_NEW_FILES: ToolAnnotations = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False
+)
+# Writes the file named by the caller and replaces it if it already exists
+# (edit tools do this only when `output_file_name` is given).
+MAY_OVERWRITE_FILES: ToolAnnotations = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False
+)
+# Replaces the checkpoint with the same `run_id`; idempotent, scoped to `.agent-runs`.
+SAVES_CHECKPOINT: ToolAnnotations = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False
+)
+
+
 ### DISCOVERY ###
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def list_projects() -> list[str]:
     """List the available project directories under `data/projects`."""
     return FileReader.read_list_of_dirs(Constants.path.PROJECTS_DATA_PATH)
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def list_elements(project_dir: str = ChannelProvider.DEFAULT_PROJECT_DIR) -> dict[str, Any]:
     """List the intercalated elements that have data in the project, and the supported ones."""
     return {
@@ -90,7 +112,7 @@ def list_elements(project_dir: str = ChannelProvider.DEFAULT_PROJECT_DIR) -> dic
     }
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def list_structures(
         element: str,
         project_dir: str = ChannelProvider.DEFAULT_PROJECT_DIR,
@@ -104,7 +126,7 @@ def list_structures(
     return FileReader.read_list_of_dirs(path_to_dir)
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def list_result_files(
         element: str,
         structure: str,
@@ -137,7 +159,7 @@ def list_result_files(
 ### METADATA ###
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def get_intercalation_constants(
         element: str,
         structure: str,
@@ -157,7 +179,7 @@ def get_intercalation_constants(
     return name_value_df_to_dict(constants_df)
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def get_channel_params(
         element: str,
         structure: str,
@@ -213,7 +235,7 @@ def get_channel_params(
     }
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def get_plane_geometry(
         element: str,
         structure: str,
@@ -246,7 +268,7 @@ def get_plane_geometry(
     }
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def get_carbon_coordinates(
         element: str,
         structure: str,
@@ -272,7 +294,7 @@ def get_carbon_coordinates(
 ### INTERCALATED ATOMS: READ / WRITE ###
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def read_inter_atoms(
         element: str,
         structure: str,
@@ -288,11 +310,10 @@ def read_inter_atoms(
         "num_of_atoms": len(inter_atoms.points),
         "coordinates": points_to_list(inter_atoms),
         "atom_ids": list(inter_atoms.atom_ids or ()),
-        "atoms": points_to_atom_records(inter_atoms),
     }
 
 
-@server.tool()
+@server.tool(annotations=MAY_OVERWRITE_FILES)
 def write_inter_atoms(
         element: str,
         structure: str,
@@ -317,7 +338,7 @@ def write_inter_atoms(
     }
 
 
-@server.tool()
+@server.tool(annotations=WRITES_NEW_FILES)
 def convert_csv_to_dat(
         element: str,
         structure: str,
@@ -347,7 +368,7 @@ def convert_csv_to_dat(
     }
 
 
-@server.tool()
+@server.tool(annotations=WRITES_NEW_FILES)
 def write_final_structure(
         element: str,
         structure: str,
@@ -462,7 +483,7 @@ def write_final_structure(
 ### GENERATORS ###
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def generate_atoms_near_planes(
         element: str,
         structure: str,
@@ -491,7 +512,7 @@ def generate_atoms_near_planes(
     return _edit_result(project_dir, element, structure, inter_atoms, output_file_name=None)
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def generate_atoms_opposite_centers(
         element: str,
         structure: str,
@@ -514,7 +535,7 @@ def generate_atoms_opposite_centers(
     return _edit_result(project_dir, element, structure, inter_atoms, output_file_name=None)
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def generate_atoms_opposite_faces(
         element: str,
         structure: str,
@@ -537,7 +558,7 @@ def generate_atoms_opposite_faces(
     return _edit_result(project_dir, element, structure, inter_atoms, output_file_name=None)
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def get_polygon_reference_sites(
         element: str,
         structure: str,
@@ -579,7 +600,7 @@ def get_polygon_reference_sites(
     return payload
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def generate_atoms_at_polygon_sites(
         element: str,
         structure: str,
@@ -617,7 +638,7 @@ def generate_atoms_at_polygon_sites(
     }
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def measure_polygon_site_distances(
         element: str,
         structure: str,
@@ -688,7 +709,7 @@ def measure_polygon_site_distances(
     return report.to_dict()
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def measure_candidate_addition_distances(
         element: str,
         structure: str,
@@ -727,7 +748,7 @@ def measure_candidate_addition_distances(
 ### DISTANCES ###
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def get_distance_matrix(
         element: str,
         structure: str,
@@ -753,7 +774,7 @@ def get_distance_matrix(
 ### EDIT PRIMITIVES ###
 
 
-@server.tool()
+@server.tool(annotations=MAY_OVERWRITE_FILES)
 def add_atoms(
         element: str,
         structure: str,
@@ -775,7 +796,7 @@ def add_atoms(
     return _edit_result(project_dir, element, structure, result, output_file_name)
 
 
-@server.tool()
+@server.tool(annotations=MAY_OVERWRITE_FILES)
 def delete_atoms(
         element: str,
         structure: str,
@@ -798,7 +819,7 @@ def delete_atoms(
     return _edit_result(project_dir, element, structure, result, output_file_name)
 
 
-@server.tool()
+@server.tool(annotations=MAY_OVERWRITE_FILES)
 def move_atoms_on_vector(
         element: str,
         structure: str,
@@ -824,7 +845,7 @@ def move_atoms_on_vector(
     return _edit_result(project_dir, element, structure, result, output_file_name)
 
 
-@server.tool()
+@server.tool(annotations=MAY_OVERWRITE_FILES)
 def move_atoms_to_channel_center(
         element: str,
         structure: str,
@@ -857,7 +878,7 @@ def move_atoms_to_channel_center(
     return _edit_result(project_dir, element, structure, result, output_file_name)
 
 
-@server.tool()
+@server.tool(annotations=MAY_OVERWRITE_FILES)
 def move_atoms_along_plane_normal(
         element: str,
         structure: str,
@@ -893,7 +914,7 @@ def move_atoms_along_plane_normal(
     return _edit_result(project_dir, element, structure, result, output_file_name)
 
 
-@server.tool()
+@server.tool(annotations=MAY_OVERWRITE_FILES)
 def shift_atoms_along_z(
         element: str,
         structure: str,
@@ -912,7 +933,7 @@ def shift_atoms_along_z(
     return _edit_result(project_dir, element, structure, result, output_file_name)
 
 
-@server.tool()
+@server.tool(annotations=MAY_OVERWRITE_FILES)
 def translate_atoms_along_z(
         element: str,
         structure: str,
@@ -951,7 +972,7 @@ def translate_atoms_along_z(
 ### VALIDATION ###
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def validate_structure(
         element: str,
         structure: str,
@@ -1019,7 +1040,7 @@ def validate_structure(
 ### ELEMENTARY CELL ###
 
 
-@server.tool()
+@server.tool(annotations=WRITES_NEW_FILES)
 def cut_intercalated_cell(
         element: str,
         structure: str,
@@ -1109,7 +1130,7 @@ def cut_intercalated_cell(
 ### CANDIDATE COMPARISON AND RUN CHECKPOINTS ###
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def compare_structures(
         atoms_a: list[list[float]],
         atoms_b: list[list[float]],
@@ -1125,7 +1146,7 @@ def compare_structures(
     )
 
 
-@server.tool()
+@server.tool(annotations=SAVES_CHECKPOINT)
 def save_run_checkpoint(
         element: str,
         structure: str,
@@ -1138,7 +1159,7 @@ def save_run_checkpoint(
     return {"run_id": run_id, "path": str(path)}
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def load_run_checkpoint(
         element: str,
         structure: str,
@@ -1152,7 +1173,7 @@ def load_run_checkpoint(
     }
 
 
-@server.tool()
+@server.tool(annotations=READ_ONLY)
 def list_run_checkpoints(
         element: str,
         structure: str,
@@ -1246,7 +1267,6 @@ def _edit_result(
         "num_of_atoms": len(result.points),
         "coordinates": points_to_list(result),
         "atom_ids": list(result.atom_ids or ()),
-        "atoms": points_to_atom_records(result),
     }
 
     if output_file_name is not None:

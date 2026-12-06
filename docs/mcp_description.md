@@ -1,8 +1,30 @@
 # MCP connectors, and the one in this project
 
-This document has two halves. The first is general background: what MCP is, what a connector
-actually does, and what you need to know to reason about one. The second describes the connector this
-repository ships, how it is wired up, and how to extend it.
+Ukrainian version: [`mcp_description_ua.md`](mcp_description_ua.md). Keep the two files in sync.
+
+This document has three parts:
+
+1. **Part 1** - general background: what MCP is, what a connector does, what decides whether one
+   works well.
+2. **Part 2** - how this repository is wired: the big picture, the technology stack, a file-by-file
+   map, the life of one tool call, and the day-to-day facts you need to operate it.
+3. **Part 3** - reference: the tools, the conventions they share, the validation report, performance
+   and geometry findings, and how to extend the server.
+
+## The short version
+
+- The application used to have one front end: the CustomTkinter GUI (MVP modules under `src/mvp/`).
+- The MCP server is a **second front end over the same domain layer**. The GUI calls
+  `src/projects/...` through presenters; the MCP server calls the same code through typed functions
+  decorated with `@server.tool()`. Nothing in the domain layer knows MCP exists.
+- An AI agent (Claude Code, Codex, the Claude desktop app) launches the server as a child process
+  (`uv run python -m src.mcp_server`), reads its list of 33 tools, and calls them over stdin/stdout
+  using JSON-RPC. To the agent they look like built-in tools named
+  `mcp__carbon-honeycomb-manager__<tool>`.
+- The server **measures, edits and reports - it never decides whether a structure is good**. The
+  rules (rules 1-5, the 8%/10% corridor, priorities, the procedure) live in **skills**: markdown
+  files under `.claude/skills/` and `.agents/skills/`. Server = instrument, skill = lab procedure,
+  agent = the operator.
 
 ---
 
@@ -33,10 +55,15 @@ REST API is to web clients - a stable contract in front of your internals.
    - **streamable HTTP** - your server runs somewhere reachable over the network. Needed for shared
      or hosted servers, and then authentication becomes your problem.
 
+The messages themselves are **JSON-RPC 2.0**. The handshake is: the client sends `initialize`, the
+server answers with its name, version, capabilities and `instructions`; the client then sends
+`tools/list` and receives every tool's name, description and JSON Schema; afterwards each call is a
+`tools/call` request with arguments and a response with the result (or an error).
+
 ### What a server can advertise
 
 - **Tools** - functions the agent can call. Each has a name, a description, and a JSON Schema for its
-  arguments. This is what you will use 95% of the time.
+  arguments. This is what you will use 95% of the time, and the only thing this project uses.
 - **Resources** - readable content addressed by URI (like files). Useful for "here is a document, read
   it if you need it".
 - **Prompts** - reusable prompt templates the user can invoke.
@@ -85,23 +112,144 @@ trusted as the repository it lives in. Two habits worth keeping:
 
 ---
 
-## Part 2. The connector in this project
+## Part 2. How the connector in this project works
 
 ### What it is for
 
 `carbon-honeycomb-manager` exposes this project's domain layer - carbon channel geometry, distance
 measurement, intercalated-atom editing and validation - so an agent can build intercalated structures
-interactively instead of the user doing it by hand in Excel.
+interactively instead of the user doing it by hand in the GUI and in Excel.
 
 It was built for the task in
 [`tasks/task_1.0_create_tools_for_claude_work.md`](../tasks/task_1.0_create_tools_for_claude_work.md)
-and is driven by synchronized Codex and Claude skills:
-[`.agents/.../SKILL.md`](../.agents/skills/calculate-intercalation-structure-related-carbon-atoms/SKILL.md)
-and [`.claude/.../SKILL.md`](../.claude/skills/calculate-intercalation-structure-related-carbon-atoms/SKILL.md).
-The polygon-reference workflow has its own synchronized
-[Codex](../.agents/skills/calculate-intercalation-structure-related-carbon-polygon-points/SKILL.md)
-and [Claude](../.claude/skills/calculate-intercalation-structure-related-carbon-polygon-points/SKILL.md)
-skills so its center/vertex/edge-midpoint policy remains outside the server.
+and has grown with later tasks (polygon-reference workflow, elementary-cell cutting, CSV-first files,
+run checkpoints).
+
+### The big picture
+
+```
+ ┌────────────────────┐              ┌──────────────────────────────┐
+ │  User              │              │  User                        │
+ │  clicks the GUI    │              │  talks to an AI agent        │
+ └─────────┬──────────┘              └──────────────┬───────────────┘
+           │                                        │  loads a skill (rules + procedure)
+           ▼                                        ▼
+ ┌────────────────────┐              ┌──────────────────────────────┐
+ │ src/mvp/*          │              │ MCP client (Claude Code, …)  │
+ │ View → Presenter → │              └──────────────┬───────────────┘
+ │ Model              │                             │  JSON-RPC over stdin/stdout
+ └─────────┬──────────┘                             ▼
+           │                         ┌──────────────────────────────┐
+           │                         │ src/mcp_server/              │
+           │                         │ @server.tool() functions     │
+           │                         │ + adapter, cache, serializers│
+           │                         └──────────────┬───────────────┘
+           ▼                                        ▼
+ ┌──────────────────────────────────────────────────────────────────┐
+ │ DOMAIN LAYER  src/projects/*  src/services/*  src/entities/*     │
+ │ CarbonHoneycombModeller, IntercalationAndSorption,               │
+ │ StructureValidator, InterAtomsEditor, InterAtomsFileManager, …   │
+ └──────────────────────────────────┬───────────────────────────────┘
+                                    ▼
+                    data/projects/{project}/{element}/
+                    init_data/{structure}/ljout.dat   (carbon)
+                    result_data/{structure}/*.csv     (intercalated atoms)
+```
+
+The same operation therefore exists twice: as a GUI button and as an MCP tool, both calling one
+implementation. For example the button `Generate near planes` and the tool
+`generate_atoms_near_planes` both end in `IntercalationAndSorption.generate_inter_plane_coordinates`.
+That is why a fix in the domain layer improves both front ends, and why the server stays thin.
+
+Three layers of responsibility, each replaceable on its own:
+
+| Layer       | What it holds                                                      | Where                               |
+| ----------- | ------------------------------------------------------------------ | ----------------------------------- |
+| Rules       | what counts as a good structure, priorities, procedure             | skills (`SKILL.md`)                 |
+| Instrument  | measurements, edits, file access, no opinions                      | `src/mcp_server/` + domain layer    |
+| Agent/human | decides the next step, interprets numbers, asks the user questions | Claude / Codex / you                |
+
+### Technology stack
+
+| Piece                  | Technology                                                                              | Role here                                            |
+| ---------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Protocol               | Model Context Protocol, JSON-RPC 2.0                                                    | the contract between agent and server                |
+| Server SDK             | official Python `mcp` package, pinned `mcp==2.0.0` in `pyproject.toml`; `MCPServer` class from `mcp.server.mcpserver` | registers tools, builds JSON Schemas, runs the loop  |
+| Transport              | stdio (the client spawns the process)                                                   | no ports, no auth, trusted like the repo             |
+| Runtime / packaging    | Python >= 3.12, `uv` (`uv run python -m src.mcp_server`, `uv sync`)                      | reproducible environment, no manual venv path        |
+| Numerics               | NumPy, pandas                                                                           | geometry, distance matrices, tables                  |
+| Plotting backend       | matplotlib, forced to `Agg` (headless)                                                  | the domain layer imports `pyplot`; no GUI in a server|
+| Client registration    | `.mcp.json` (project scope)                                                             | tells MCP clients how to launch the server           |
+| Agent permissions      | `.claude/settings.json` (`permissions.allow`)                                           | which MCP tools run without a confirmation prompt    |
+| Rules                  | Claude/Codex skills (markdown)                                                          | the "what is correct" knowledge, outside the server  |
+| Tests                  | pytest on a synthetic channel (`tests/conftest.py`)                                     | fast, deterministic, no data files                   |
+
+How a tool's schema is produced: the SDK reads the Python function signature (type hints become the
+JSON Schema, default values make arguments optional) and the docstring (becomes the tool description
+the agent sees). That is why every tool is fully annotated and why docstrings are written for the
+agent rather than for a developer.
+
+### File map
+
+**The server package, `src/mcp_server/`**
+
+| File                              | Responsibility                                                                                                   |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `__main__.py`                     | entry point (`python -m src.mcp_server`): sets `MPLBACKEND=Agg`, fixes `sys.path`, moves stdout log handlers to stderr, runs `server.run(transport="stdio")` |
+| `server.py`                       | creates the `MCPServer` instance, holds `SERVER_INSTRUCTIONS`, defines all 33 `@server.tool()` functions plus private helpers (`_resolve_atoms`, `_resolve_selected_indexes`, `_edit_result`, `_build_validation_report`, `_attach_atom_ids`) |
+| `channel_provider.py`             | `ChannelProvider`: `lru_cache` (16 entries) of built carbon channels, per-element constants lookup, `clear_cache()` |
+| `mvp_params_adapter.py`           | `MvpParamsAdapter`: packs explicit tool arguments into the GUI-shaped `MvpParams` dataclass the domain expects    |
+| `validation_targets_builder.py`   | `ValidationTargetsBuilder`: fills unset validation targets from `get_intercalation_constants` and the structure's geometry |
+| `serializers.py`                  | numpy/pandas objects <-> JSON-friendly lists and dicts (rounding, NaN -> `null`, atom records)                    |
+| `run_checkpoint_store.py`         | `RunCheckpointStore`: atomic JSON checkpoints under `result_data/{structure}/.agent-runs/`, validated `run_id`    |
+| `__init__.py`                     | package docstring and exports                                                                                    |
+
+**Everything around it**
+
+| Path                                                        | Why it matters                                                                              |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `.mcp.json`                                                 | registers the server for MCP clients (command, args, env)                                   |
+| `.claude/settings.json`                                     | pre-approves MCP tools for Claude Code                                                      |
+| `.claude/skills/*/SKILL.md`, `.agents/skills/*/SKILL.md`    | the rules and procedures; `.claude` for Claude, `.agents` for Codex; kept behaviourally in sync by tests |
+| `.claude/skills/save-channel-dists/scripts/`                | a skill that also ships a script (writes `model_dists.txt`)                                 |
+| `src/projects/intercalation_and_sorption/`                  | the domain code the tools wrap (validator, editor, file manager, cell cutter, polygon analyzer) |
+| `src/projects/carbon_honeycomb_actions/`                    | channel construction (`CarbonHoneycombModeller`)                                            |
+| `src/services/utils/` (`PathBuilder`, `FileReader`, `Constants`, `Logger`) | path containment, file I/O, element constants (`ATOM_PARAMS_MAP`), stderr logging |
+| `src/interfaces/`, `src/entities/`                          | protocols and dataclasses (`PMvpParams`, `ValidationTargets`, `Points`, ...) used across layers |
+| `tests/`                                                    | domain tests; `test_polygon_reference_mcp_and_skills.py` guards the MCP surface and skill sync |
+| `tasks/*.md`                                                | specifications each MCP capability was built from                                           |
+| `data/projects/`                                            | input structures and results the tools read and write                                       |
+
+### The life of one tool call
+
+Take "validate this structure" as the example.
+
+1. **Start.** When the agent session begins, the client reads `.mcp.json`, spawns
+   `uv run python -m src.mcp_server` with `MPLBACKEND=Agg` and `LEVEL=30`, and keeps the process
+   alive for the whole session.
+2. **Import.** `__main__.py` configures the environment, imports `server.py`. Importing it executes
+   every `@server.tool()` decorator, which registers the functions. `server.run(transport="stdio")`
+   starts the JSON-RPC loop.
+3. **Handshake.** The client sends `initialize`; the server answers with its name, version and
+   `SERVER_INSTRUCTIONS` (the short "rule-agnostic, element-agnostic, coordinates are `[x, y, z]`
+   in angstroms" text the agent always sees). Then `tools/list` returns all 33 tool schemas. The
+   agent now "has" these tools.
+4. **Call.** A skill tells the agent to validate; the agent emits
+   `validate_structure(element="ar", structure="A1-7_h3", file_name="one_ch-ABAB-v1-Claude.csv", ...)`.
+   The client forwards it as `tools/call`.
+5. **Argument handling.** The SDK validates the arguments against the generated schema. The tool
+   body resolves the atoms (`_resolve_atoms`: inline `atoms` or `file_name`, never both).
+6. **Geometry.** `ChannelProvider.get_channel(...)` returns the carbon channel - building it on the
+   first call (seconds to ~80 s for large structures), instantly from cache afterwards.
+7. **Targets.** `ValidationTargetsBuilder.build(...)` takes every argument the caller passed and fills
+   the rest from `get_intercalation_constants` (which resolves through `ATOM_PARAMS_MAP[element]`
+   and the structure's real C-C distances).
+8. **Domain work.** `StructureValidator.build_report(...)` computes the numbers.
+   `_attach_atom_ids` adds stable `atom_id`s next to the index-based findings.
+9. **Return.** The dict is serialized to JSON (rounded, NaN -> `null`) and sent back. The agent reads
+   measurements and violation flags and decides what to edit next - guided by the skill.
+10. **Errors.** Any exception becomes a tool error with its message; the agent sees it and can
+    correct the call.
 
 ### Two design rules it follows
 
@@ -120,21 +268,24 @@ There are no argon numbers in the code. The same tools work for `ar`, `xe`, `kr`
 > Note: `Average {element}-C distance` depends on the **structure** as well as the element, because it
 > is averaged with the real C-C distances of that structure. Do not cache it per element.
 
-### Layout
+A third habit follows from these two: **the server is as stateless as practical.** Tools take atoms
+in (inline or from a file) and return atoms out. The only server-side state is a performance cache of
+carbon geometry, which is a pure function of the files on disk.
 
-```
-src/mcp_server/
-├── __main__.py                    # entry point: python -m src.mcp_server
-├── server.py                      # the MCPServer instance and all @server.tool() functions
-├── channel_provider.py            # cached carbon channel construction (expensive, so memoized)
-├── mvp_params_adapter.py          # explicit tool arguments -> the GUI-oriented MvpParams dataclass
-├── validation_targets_builder.py  # resolves unset validation targets from the project constants
-└── serializers.py                 # domain objects <-> JSON-friendly lists and dicts
-```
+### Skills: where the rules live
 
-The package depends on the domain layer (`src.projects`, `src.services`, `src.entities`), and nothing
-in the domain layer depends on it. The server can be changed or removed without touching the GUI
-application.
+Each skill is a `SKILL.md` with front matter (`name`, `description`) and a body the agent reads when
+the skill is triggered.
+
+| Skill                                                            | Purpose                                                                                   |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `calculate-intercalation-structure-related-carbon-atoms`         | build/validate ordered repeating layers in one channel; writes `one_ch-{type}-v{i}-Claude.csv`; rules 1-5 and their priority |
+| `calculate-intercalation-structure-related-carbon-polygon-points`| the same goal driven from polygon centers / vertices / edge midpoints; writes `one_ch-polygon-...csv` |
+| `save-channel-dists`                                             | writes `model_dists.txt` with minimum distances for every `final_one_ch-polygon-*.csv`    |
+| `validate-task-md`                                               | reviews a task spec before implementation (not MCP-related)                               |
+
+Every skill exists twice - `.agents/skills/` for Codex and `.claude/skills/` for Claude - and tests
+assert that the pairs stay behaviourally synchronized. If you change a rule, change both.
 
 ### Registration
 
@@ -145,16 +296,17 @@ application.
   "mcpServers": {
     "carbon-honeycomb-manager": {
       "type": "stdio",
-      "command": ".venv/bin/python",
-      "args": ["-m", "src.mcp_server"],
+      "command": "uv",
+      "args": ["run", "python", "-m", "src.mcp_server"],
       "env": { "MPLBACKEND": "Agg", "LEVEL": "30" }
     }
   }
 }
 ```
 
-Any MCP client that reads `.mcp.json` from the project root picks it up. Requires
-`pip install -r requirements.txt` (the `mcp` package was added for this).
+Any MCP client that reads `.mcp.json` from the project root picks it up. Dependencies come from
+`pyproject.toml` (`uv sync`), which pins `mcp==2.0.0`. `uv run` makes the launch independent of a
+hand-managed virtual-environment path.
 
 The two environment variables matter:
 
@@ -162,12 +314,44 @@ The two environment variables matter:
   server process can try to touch a GUI.
 - `LEVEL=30` - raises the project logger to `warning`, so routine `info` lines do not flood stderr.
 
+In Claude Code the tools appear as `mcp__carbon-honeycomb-manager__<tool_name>`. Tools listed in
+`.claude/settings.json` under `permissions.allow` run without a confirmation prompt; the whole server
+can be allowed with the bare server entry `mcp__carbon-honeycomb-manager`.
+
 ### Why stdio needs care about stdout
 
 Over the stdio transport, **stdout is the protocol channel**. A stray `print()` anywhere in the
 import chain corrupts the JSON-RPC stream and the client drops the connection. `__main__.py` therefore
 sets the matplotlib backend and moves any root logging handler that writes to stdout over to stderr
-before the server starts. If you add code to the server, log - do not print.
+before the server starts. If you add code to the server or to anything it imports, log with
+`Logger` (stderr) - do not print.
+
+### Operating it day to day
+
+- **Restart after code changes.** The server process is long-lived and its tool list is read at
+  startup. After editing `src/mcp_server/` or the domain code, reconnect the server in the client
+  (in Claude Code: `/mcp`) or start a new session, otherwise you are talking to the old code.
+- **First call per structure is slow.** Channel construction is cached per process; see
+  [Performance](#performance).
+- **New data on disk.** If `init_data` files change while the server runs, the cache is stale until
+  `ChannelProvider.clear_cache()` or a restart.
+- **Writes are conservative.** Only `write_inter_atoms` (explicit file name), the edit tools with
+  `output_file_name`, `write_final_structure`, `convert_csv_to_dat`, `cut_intercalated_cell` with
+  `write_files`, and the checkpoint tools write to disk. Final files, `.dat` conversions and cell
+  folders never overwrite existing ones.
+- **Debugging.** The server logs to stderr (level via `LEVEL`). To check that it starts, run
+  `uv run python -m src.mcp_server`; it then waits silently for JSON-RPC on stdin (stop with
+  Ctrl-C). The domain logic is easier to debug directly in Python or pytest than through the agent.
+- **What is not exposed.** Plot windows (`PlotWindow`) and the `data_converter` module have no MCP
+  tools, and from `init_data` only the channel parameters are available; the agent works with
+  numbers, not pictures. Conversely, `.dat` export is covered by `convert_csv_to_dat`.
+- **Contract test.** `tests/test_polygon_reference_mcp_and_skills.py` asserts the tool count (33) and
+  that this document says `33 tools`. Adding or removing a tool means updating the test, the count
+  below, and the Ukrainian twin of this file.
+
+---
+
+## Part 3. Reference
 
 ### The tools
 
@@ -253,12 +437,49 @@ files: a `one_ch` file gives an incomplete cell and a warning.
 
 - `compare_structures` compares unordered candidates, optionally modulo the carbon z period.
 - `save_run_checkpoint`, `load_run_checkpoint`, `list_run_checkpoints` persist explicit JSON run
-  state under the structure's `.agent-runs` result subdirectory.
+  state under the structure's `.agent-runs` result subdirectory, so an interrupted agent loop can
+  resume.
+
+### GUI button to MCP tool
+
+| GUI (`intercalation_and_sorption` module, except the last row) | MCP tool                                                         |
+| --------------------------------------- | ---------------------------------------------------------------- |
+| Get intercalation constants             | `get_intercalation_constants`                                    |
+| Generate near planes                    | `generate_atoms_near_planes`                                     |
+| Generate opposite centers / faces       | `generate_atoms_opposite_centers`, `generate_atoms_opposite_faces` |
+| Get distance matrix                     | `get_distance_matrix`                                            |
+| Cut intercalated structure cell         | `cut_intercalated_cell`                                          |
+| Get polygon-site distances              | `measure_polygon_site_distances`                                 |
+| Channel parameters (`init_data` module) | `get_channel_params`, `get_plane_geometry`                       |
+
+The MCP side also has tools with no GUI counterpart: the edit primitives, `validate_structure`,
+`write_final_structure`, `compare_structures`, the checkpoint tools and the polygon-reference
+generators. These exist because an agent needs fine-grained steps and a numeric gate before writing.
+
+### Tool behaviour hints
+
+Every tool declares MCP annotations (`ToolAnnotations`, constants at the top of `server.py`), so a
+client can tell a safe read from a write without guessing. All tools are local (`openWorldHint=False`).
+
+| Annotation constant   | Tools                                                                                             | read-only | destructive | idempotent |
+| --------------------- | ------------------------------------------------------------------------------------------------- | --------- | ----------- | ---------- |
+| `READ_ONLY`           | discovery, metadata, `read_inter_atoms`, `get_distance_matrix`, all generators, polygon-reference tools, `validate_structure`, `compare_structures`, `load_run_checkpoint`, `list_run_checkpoints` | yes       | no          | yes        |
+| `WRITES_NEW_FILES`    | `write_final_structure`, `convert_csv_to_dat`, `cut_intercalated_cell`                            | no        | no          | no         |
+| `MAY_OVERWRITE_FILES` | `write_inter_atoms` and the seven edit tools (they write only when `output_file_name` is given)   | no        | yes         | yes        |
+| `SAVES_CHECKPOINT`    | `save_run_checkpoint` (replaces the checkpoint with the same `run_id`)                            | no        | yes         | yes        |
+
+The hints are advisory: they describe behaviour, they do not enforce it. A client may use them to
+decide which tools need a confirmation prompt, but it does not have to; permission allowlists
+(`.claude/settings.json`) remain the user's decision. `tests/test_mcp_tool_annotations.py` fails if a
+tool has no annotation or is classified inconsistently, so a new tool cannot silently ship without one.
 
 ### Conventions the tools share
 
 - Coordinates are lists of `[x, y, z]` triples in angstroms, rounded to 3 decimal places. Results
   also expose stable `atom_id` values. Measured values are rounded to 4.
+- Atoms are returned once, as two aligned lists: `coordinates` (`[x, y, z]` triples) and
+  `atom_ids`. Pass `coordinates` back as `atoms=` together with `atom_ids=` on the next call. There
+  is deliberately no third, record-style copy of the same atoms: it only cost context tokens.
 - Every edit tool takes the atoms either **inline** via `atoms` or **from a file** via `file_name`,
   and returns the resulting coordinates. It writes a file only when `output_file_name` is given. This
   keeps the server stateless and lets an agent chain edits without file churn.
@@ -268,7 +489,7 @@ files: a `one_ch` file gives an incomplete cell and a warning.
   methods still save their coordinate output, now as CSV.
 - Path construction resolves every generated path and rejects any argument that escapes
   `data/projects`. Final names validate stacking/author components and never overwrite an existing
-  final file.
+  final file. Checkpoint `run_id`s are limited to letters, digits, `_` and `-`.
 - Errors are raised as exceptions; the client sees them as tool errors with the message.
 
 ### The validation report
@@ -389,7 +610,9 @@ To add a tool:
 1. Put the actual work in the domain layer (`src/projects/...` or `src/services/...`), with an
    interface in `src/interfaces/` when it becomes part of the public surface. The server should be a
    thin wrapper.
-2. Add a `@server.tool()` function in `src/mcp_server/server.py`. Its signature becomes the JSON
+2. Add a `@server.tool(annotations=...)` function in `src/mcp_server/server.py`, choosing the
+   matching constant (`READ_ONLY`, `WRITES_NEW_FILES`, `MAY_OVERWRITE_FILES`, `SAVES_CHECKPOINT`)
+   and adding the name to `tests/test_mcp_tool_annotations.py`. Its signature becomes the JSON
    Schema, so annotate everything and give defaults for optional arguments.
 3. Write the docstring for the agent, not for a developer: what it returns, in what units, and when
    not to use it. Mention any surprising behaviour - that is the only place the agent will see it.
@@ -399,6 +622,13 @@ To add a tool:
 6. Add a test. The domain logic is unit-testable without the server - see `tests/`, which uses a
    synthetic 6-wall channel with a hand-computed geometry instead of the real data files, so the
    suite runs in under a second.
+7. Update the tool count in `test_mcp_tool_list_and_documented_count_are_current`, the count in this
+   document ("N tools") and the Ukrainian twin, and mention the tool in the relevant skill pair if a
+   workflow should use it.
+8. Reconnect the server in the client to pick up the new tool list.
+
+To change a **rule** (for example the corridor percentages or the priority of rule 4), edit the skill
+pair, not the server.
 
 ### Known geometry findings worth knowing
 
@@ -441,7 +671,8 @@ at once. Consequences:
 
 If per-plane polygons turn out to be needed for the C-family, the fix is ring detection on the whole
 channel bond graph rather than per plane - that would recover the bent hexagons that straddle the
-edges. It is not implemented.
+edges. The polygon-reference tools (`get_polygon_reference_sites`) already do this whole-channel ring
+detection for their own purposes; the per-plane `hexagons`/`pentagons` counts are unchanged.
 
 **`PointsMover.move_on_vector` ignored the z component**, applying `vector[2]` to the y column. Fixed;
 it is used by `FullChannelBuilder` and `InterAtomsSetter` as well as by the new editor.

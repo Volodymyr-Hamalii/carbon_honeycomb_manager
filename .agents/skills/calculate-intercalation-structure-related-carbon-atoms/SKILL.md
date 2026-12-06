@@ -119,7 +119,7 @@ user can compare for themselves.
   passing `carbon_z_period` and `distinct_rmsd_threshold=0.4`. A different atom count is distinct;
   otherwise the permutation- and z-period-aware RMSD must exceed the threshold.
 - Create a `run_id` and call `save_run_checkpoint` after the baseline and every meaningful
-  generate/edit/validate round. Store the current `atoms` and `atom_ids`, attempted and accepted
+  generate/edit/validate round. Store the current `coordinates` and `atom_ids`, attempted and accepted
   candidates, latest metrics, `iterations_without_improvement`, last change, next hypothesis and
   status. On a resumed task, use `list_run_checkpoints` / `load_run_checkpoint` instead of rebuilding
   state from chat context.
@@ -161,8 +161,8 @@ user can compare for themselves.
 10. **Report to the user in chat**, one block per version (see below). Do not write a separate report
     file unless the user asks.
 
-Work iteratively with the returned `atoms`, `coordinates` and `atom_ids`. Pass `atoms=` together with
-the aligned `atom_ids=` on the next call and select atoms by ID. Indexes remain a legacy fallback.
+Work iteratively with the returned `coordinates` and `atom_ids`. Pass the coordinates as `atoms=`
+together with the aligned `atom_ids=` on the next call and select atoms by ID. Indexes remain a legacy fallback.
 The explicit checkpoint, not chat context alone, is the source of truth for resumable work.
 
 ## Report format

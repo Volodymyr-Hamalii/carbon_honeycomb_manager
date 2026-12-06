@@ -29,18 +29,6 @@ def points_to_list(points: IPoints | NDArray[np.float64]) -> list[list[float]]:
     ]
 
 
-def points_to_atom_records(points: IPoints) -> list[dict[str, Any]]:
-    """Convert points into records with stable IDs and coordinates."""
-    atom_ids: tuple[str, ...] = points.atom_ids or tuple(
-        f"atom-{index + 1:04d}" for index in range(len(points.points))
-    )
-    coordinates: list[list[float]] = points_to_list(points)
-    return [
-        {"atom_id": atom_id, "x": coordinate[0], "y": coordinate[1], "z": coordinate[2]}
-        for atom_id, coordinate in zip(atom_ids, coordinates)
-    ]
-
-
 def list_to_points(
         coordinates: list[list[float]],
         atom_ids: list[str] | None = None,
