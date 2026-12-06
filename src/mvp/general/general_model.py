@@ -166,6 +166,9 @@ class GeneralModel(IGeneralModel):
             # Remove coordinate_limits from dict if present (we use individual fields now)
             params_dict.pop("coordinate_limits", None)
 
+            # Drop the removed "Remove atoms at X boundaries" flag from old saved configs
+            params_dict.pop("to_remove_inter_atoms_with_min_and_max_x_coordinates", None)
+
             # Handle data_dir Path conversion
             if "data_dir" in params_dict and params_dict["data_dir"]:
                 try:

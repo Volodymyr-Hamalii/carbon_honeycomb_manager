@@ -943,7 +943,6 @@ class IntercalationAndSorptionPresenter(IIntercalationAndSorptionPresenter):
                 "to_to_try_to_reflect_inter_atoms": params.to_to_try_to_reflect_inter_atoms,
                 "to_equidistant_inter_points": params.to_equidistant_inter_points,
                 "to_filter_inter_atoms": params.to_filter_inter_atoms,
-                "to_remove_inter_atoms_with_min_and_max_x_coordinates": params.to_remove_inter_atoms_with_min_and_max_x_coordinates,
                 "bonds_num_of_min_distances": params.bonds_num_of_min_distances,
                 "bonds_skip_first_distances": params.bonds_skip_first_distances,
             }

@@ -49,7 +49,6 @@ class PMvpParams(Protocol):
     to_to_try_to_reflect_inter_atoms: bool
     to_equidistant_inter_points: bool
     to_filter_inter_atoms: bool
-    to_remove_inter_atoms_with_min_and_max_x_coordinates: bool
 
     to_set_equal_scale: bool
     is_interactive_mode: bool
@@ -147,9 +146,6 @@ class PMvpParams(Protocol):
         ...
 
     def set_to_filter_inter_atoms(self, value: bool) -> None:
-        ...
-
-    def set_to_remove_inter_atoms_with_min_and_max_x_coordinates(self, value: bool) -> None:
         ...
 
     def set_inter_atoms_lattice_type(self, value: str) -> None:

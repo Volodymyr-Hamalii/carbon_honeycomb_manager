@@ -23,7 +23,6 @@ class MvpParamsAdapter:
             to_replace_nearby_atoms: bool = True,
             to_remove_too_close_atoms: bool = False,
             to_try_to_reflect_inter_atoms: bool = True,
-            to_remove_inter_atoms_with_min_and_max_x_coordinates: bool = False,
             inter_atoms_lattice_type: str = "FCC",
             x_min: float | None = None,
             x_max: float | None = None,
@@ -41,9 +40,6 @@ class MvpParamsAdapter:
             to_replace_nearby_atoms=to_replace_nearby_atoms,
             to_remove_too_close_atoms=to_remove_too_close_atoms,
             to_to_try_to_reflect_inter_atoms=to_try_to_reflect_inter_atoms,
-            to_remove_inter_atoms_with_min_and_max_x_coordinates=(
-                to_remove_inter_atoms_with_min_and_max_x_coordinates
-            ),
             inter_atoms_lattice_type=inter_atoms_lattice_type,
         )
 

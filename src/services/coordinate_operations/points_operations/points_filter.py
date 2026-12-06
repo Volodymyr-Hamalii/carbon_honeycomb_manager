@@ -1,4 +1,5 @@
 import numpy as np
+from scipy.spatial import ConvexHull
 
 from src.interfaces import IPoints
 from src.entities import Points
@@ -59,24 +60,29 @@ class PointsFilter:
         return Points(filtered_points)
 
     @staticmethod
-    def remove_atoms_with_min_and_max_x_coordinates(
+    def filter_inside_xy_hull(
             points: IPoints,
+            reference_points: IPoints,
+            margin: float = 0.0,
     ) -> IPoints:
-        """Remove atoms that have the minimum or maximum X coordinate."""
+        """
+        Keep the points whose XY projection lies inside the convex hull of the XY projection
+        of `reference_points`, with every hull edge pushed outward by `margin` along its normal
+        (mitred corners). Points on the boundary are kept; Z is ignored.
+        """
         if len(points.points) == 0:
             return points
 
-        # Find min and max X coordinates
-        x_coords: np.ndarray = points.points[:, 0]
-        x_min: float = float(np.min(x_coords))
-        x_max: float = float(np.max(x_coords))
+        reference_xy: np.ndarray = np.unique(np.round(reference_points.points[:, :2], 6), axis=0)
+        hull_vertices: np.ndarray = reference_xy[ConvexHull(reference_xy).vertices]  # counter-clockwise
 
-        # Filter out atoms with min or max X coordinate
-        # Use small epsilon for floating point comparison
+        xy: np.ndarray = points.points[:, :2]
+        is_inside: np.ndarray = np.ones(len(xy), dtype=bool)
         epsilon: float = 1e-6
-        filtered_points: np.ndarray = points.points[
-            (np.abs(x_coords - x_min) > epsilon) &
-            (np.abs(x_coords - x_max) > epsilon)
-        ]
 
-        return Points(filtered_points)
+        for i, start in enumerate(hull_vertices):
+            edge: np.ndarray = hull_vertices[(i + 1) % len(hull_vertices)] - start
+            outward_normal: np.ndarray = np.array([edge[1], -edge[0]]) / np.linalg.norm(edge)
+            is_inside &= (xy - start) @ outward_normal <= margin + epsilon
+
+        return Points(points.points[is_inside])

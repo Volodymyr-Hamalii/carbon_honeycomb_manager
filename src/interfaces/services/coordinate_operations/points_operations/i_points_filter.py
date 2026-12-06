@@ -30,7 +30,9 @@ class IPointsFilter(ABC):
 
     @staticmethod
     @abstractmethod
-    def remove_atoms_with_min_and_max_x_coordinates(
+    def filter_inside_xy_hull(
             points: IPoints,
+            reference_points: IPoints,
+            margin: float = 0.0,
     ) -> IPoints:
         ...

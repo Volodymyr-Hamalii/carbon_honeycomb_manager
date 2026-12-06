@@ -75,7 +75,6 @@ class MvpParams(PMvpParams):
     to_to_try_to_reflect_inter_atoms: bool = True
     to_equidistant_inter_points: bool = True
     to_filter_inter_atoms: bool = True
-    to_remove_inter_atoms_with_min_and_max_x_coordinates: bool = False
     inter_atoms_lattice_type: str = "FCC"
     
     # Setter methods for compatibility
@@ -206,10 +205,6 @@ class MvpParams(PMvpParams):
     def set_to_filter_inter_atoms(self, value: bool) -> None:
         """Set filter inter atoms flag."""
         self.to_filter_inter_atoms = value
-    
-    def set_to_remove_inter_atoms_with_min_and_max_x_coordinates(self, value: bool) -> None:
-        """Set remove inter atoms with min and max X coordinates flag."""
-        self.to_remove_inter_atoms_with_min_and_max_x_coordinates = value
     
     def set_inter_atoms_lattice_type(self, value: str) -> None:
         """Set inter atoms lattice type."""

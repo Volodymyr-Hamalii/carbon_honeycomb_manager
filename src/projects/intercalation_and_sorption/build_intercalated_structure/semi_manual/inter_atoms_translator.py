@@ -27,39 +27,53 @@ class InterAtomsTranslator:
         carbon_channels: list[ICarbonHoneycombChannel],
         inter_atoms_channel_coordinates: IPoints,
     ) -> IPoints:
-
+        """
+        Translate the atoms of the first channel to the 10 channel positions of the structure
+        (2 full channels, 2 edge channels and 6 partial channels above and below),
+        see `build_all_channels_translation_vectors`. Atoms outside the carbon structure
+        are not removed here: use `PointsFilter.filter_inside_xy_hull` for that.
+        """
         inter_atoms: np.ndarray = inter_atoms_channel_coordinates.points
-        all_inter_atoms: np.ndarray = inter_atoms.copy()
-
-        # inter_atoms_center: np.ndarray = inter_atoms_channel_coordinates.center
-        inter_atoms_center: np.ndarray = carbon_channels[0].center
-
-        for carbon_channel in carbon_channels[1:]:
-            # Check that it's not the channel for which we have already translated atoms
-            channel_center: np.ndarray = carbon_channel.center
-            # if np.linalg.norm(channel_center - al_center) < 1:
-            #     continue
-            # Copy the Z coordinate from the inter_atoms_center
-            channel_center[2] = inter_atoms_center[2]
-
-            # Translate on the vector from the channel center to the inter_atoms center
-            vector: np.ndarray = channel_center - inter_atoms_center
-            all_inter_atoms = np.vstack(
-                (all_inter_atoms, inter_atoms.copy() + vector))
-
         edge_channel_centers: list[np.ndarray] = cls.get_centers_of_edge_carbon_channels(coordinates_carbon)
 
-        logger.info(f"CHECK THE Z COORDINATES OF THE EDGE CHANNELS: {inter_atoms_center}, {edge_channel_centers}")
+        vectors: list[np.ndarray] = cls.build_all_channels_translation_vectors(
+            center_1=carbon_channels[0].center,
+            center_2=carbon_channels[1].center,
+            center_3=edge_channel_centers[0],
+            center_4=edge_channel_centers[1],
+        )
 
-        for center in edge_channel_centers:
-            # Copy the Z coordinate from the inter_atoms_center
-            center[2] = inter_atoms_center[2]
+        return Points(np.vstack([inter_atoms + vector for vector in vectors]))
 
-            vector: np.ndarray = center - inter_atoms_center
-            all_inter_atoms = np.vstack(
-                (all_inter_atoms, inter_atoms.copy() + vector))
+    @staticmethod
+    def build_all_channels_translation_vectors(
+        center_1: np.ndarray,
+        center_2: np.ndarray,
+        center_3: np.ndarray,
+        center_4: np.ndarray,
+    ) -> list[np.ndarray]:
+        """
+        Return the 10 translation vectors (relative to channel 1) of all channel positions.
 
-        return Points(all_inter_atoms)
+        Channel 1 is the main channel, 2 is the neighbour full channel, 3 and 4 are the left and right
+        edge channels. With t12, t13, t14 = center_{2,3,4} - center_1 (XY only, Z is kept) the positions are:
+        0, t12, t13, t14, 2*t12, t12 + t13, t12 + t14, -t12, -t13, -t14.
+        """
+        def xy_vector(center: np.ndarray) -> np.ndarray:
+            vector: np.ndarray = np.array(center, dtype=np.float64) - np.array(center_1, dtype=np.float64)
+            vector[2] = 0.0
+            return vector
+
+        t12: np.ndarray = xy_vector(center_2)
+        t13: np.ndarray = xy_vector(center_3)
+        t14: np.ndarray = xy_vector(center_4)
+
+        return [
+            np.zeros(3, dtype=np.float64),
+            t12, t13, t14,
+            2 * t12, t12 + t13, t12 + t14,
+            -t12, -t13, -t14,
+        ]
 
     @classmethod
     def translate_for_all_planes(

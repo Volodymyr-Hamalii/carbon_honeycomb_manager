@@ -45,6 +45,8 @@ logger = Logger("IntercalationAndSorption")
 class IntercalationAndSorption:
     """Intercalation and sorption analysis functionality."""
 
+    # Margin (A) by which the carbon XY outline is enlarged when filling partial channels
+    ALL_CHANNELS_OUTLINE_MARGIN: float = 1.0
     POLYGON_CANDIDATE_WALL_PATTERN: re.Pattern[str] = re.compile(r"-w(\d+)$")
     POLYGON_SITE_UI_COLUMNS: tuple[str, ...] = (
         "coordinates",
@@ -771,16 +773,17 @@ class IntercalationAndSorption:
             inter_atoms_channel_coordinates=inter_atoms_channel,
         )
 
-        # 3.5. Filter out atoms with min and max X coordinates if requested
-        if params.to_remove_inter_atoms_with_min_and_max_x_coordinates:
-            logger.info(
-                f"Removing atoms with min/max X coordinates. "
-                f"Before: {len(all_channels_atoms.points)} atoms"
-            )
-            all_channels_atoms = PointsFilter.remove_atoms_with_min_and_max_x_coordinates(
-                all_channels_atoms
-            )
-            logger.info(f"After filtering: {len(all_channels_atoms.points)} atoms")
+        # 3.5. Keep only the atoms inside the carbon structure outline enlarged by a margin
+        atoms_before_filter: int = len(all_channels_atoms.points)
+        all_channels_atoms = PointsFilter.filter_inside_xy_hull(
+            all_channels_atoms,
+            reference_points=coordinates_carbon,
+            margin=cls.ALL_CHANNELS_OUTLINE_MARGIN,
+        )
+        logger.info(
+            f"Atoms inside the carbon outline (+{cls.ALL_CHANNELS_OUTLINE_MARGIN} A): "
+            f"{len(all_channels_atoms.points)} of {atoms_before_filter}"
+        )
 
         # 4. Save translated coordinates
         if "one_ch" in file_name:

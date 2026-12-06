@@ -257,8 +257,6 @@ class IntercalationAndSorptionView(GeneralView, IIntercalationAndSorptionView):
         self.visualization_checkboxes["to_filter_inter_atoms"] = self.template.pack_check_box(
             inter_right, "Filter inter atoms"
         )
-        self.visualization_checkboxes["to_remove_inter_atoms_with_min_and_max_x_coordinates"] = self.template.pack_check_box(
-            inter_right, "Remove atoms at X boundaries")
 
         # Call parent set_ui to refresh scrolling
         super().set_ui()
@@ -310,7 +308,6 @@ class IntercalationAndSorptionView(GeneralView, IIntercalationAndSorptionView):
             "to_to_try_to_reflect_inter_atoms": False,
             "to_equidistant_inter_points": False,
             "to_filter_inter_atoms": False,
-            "to_remove_inter_atoms_with_min_and_max_x_coordinates": False,
         }
         
         # Use existing checkboxes if available, otherwise use defaults
